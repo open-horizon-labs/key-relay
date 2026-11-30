@@ -1,0 +1,11 @@
+#!/bin/sh
+# KeyRelay on the GL.iNet Comet: run at boot by /etc/init.d/S99custom.
+case "$1" in
+  start)
+    pidof -x keyrelay-watchdog.sh > /dev/null || setsid /root/keyrelay/keyrelay-watchdog.sh < /dev/null > /dev/null 2>&1 &
+    ;;
+  stop)
+    for pid in $(pidof -x keyrelay-watchdog.sh); do kill $pid; done
+    for pid in $(pidof keyrelay-receiver); do kill $pid; done
+    ;;
+esac

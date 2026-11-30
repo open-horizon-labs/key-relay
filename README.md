@@ -4,7 +4,7 @@ Sign in on one computer with a FIDO2 security key you hold to your iPhone.
 
 A small USB device plugged into the computer presents itself to the browser as a security key. Each sign-in request is relayed to an iPhone app; you enter the key's PIN on the phone and hold the key to it over NFC. The site verifies the key's own signature, as for any security key.
 
-**Status: experimental.** The phone app and receiver work end to end on a bench setup (details below). A browser on real USB hardware has not been tested yet. Do not rely on it for accounts that matter.
+**Status: experimental.** A Chrome sign-in works end to end over real USB, with the receiver running on a GL.iNet Comet Pro KVM. The Raspberry Pi receiver is untested on hardware. Do not rely on it for accounts that matter.
 
 ## How it works
 
@@ -66,6 +66,16 @@ cd receiver && cargo zigbuild --release --target arm-unknown-linux-gnueabihf
 
 On the Pi, enable gadget mode (`dtoverlay=dwc2,dr_mode=peripheral` in `config.txt`), install `receiver/pi/setup-gadget.sh` and the two units, and write `/etc/keyrelay/receiver.json` from `receiver/pi/receiver.example.json` with your key's getInfo values.
 
+### Running the receiver on a GL.iNet Comet Pro KVM
+
+The receiver also runs on a Comet Pro (GL-RM10, firmware 1.10.1), which already sits on the target's USB port. No separate board is needed. The Comet's Linux HID gadget driver allows four HID functions and the Comet defines four, so KeyRelay repurposes the unused fourth one (a touchscreen mode) as the FIDO device. **Don't switch the Comet's pointer to touchscreen mode while KeyRelay is installed.**
+
+1. Build a static binary: `cd receiver && cargo zigbuild --release --target aarch64-unknown-linux-musl`.
+2. Copy it, `receiver/comet/add-fido-function.sh` and `receiver/comet/keyrelay-watchdog.sh` to `/root/keyrelay/` on the Comet. Write `/root/keyrelay/receiver.json` with `"hid_device": "/dev/hidg3"` and `listen` set to the Comet's Tailscale address.
+3. Copy `receiver/comet/S90keyrelay` to `/etc/kvmd/user/scripts/`. The Comet's `S99custom` runs it at boot. The watchdog re-adds the FIDO function whenever the Comet rebuilds its USB gadget, and restarts the receiver if it stops.
+
+`add-fido-function.sh remove` restores the original touchscreen function.
+
 Test relying party and bench tests:
 
 ```bash
@@ -90,7 +100,8 @@ The bench chain test runs a python-fido2 client against the real receiver (in it
 | python-fido2 client ↔ receiver ↔ iPhone app ↔ key | Registration and sign-in pass; sign-in takes one PIN and one hold |
 | Failure paths | Wrong PIN and retry, deny, and browser cancel all behave as the contract specifies |
 | Automated | RelayCore 24 Swift tests; receiver 32 Rust tests; bench and RP 41 Python tests |
-| A real browser over USB with the Pi receiver | **Not yet tested** |
+| Chrome on macOS over real USB, receiver on a GL.iNet Comet Pro | Sign-in passes every check; one request, no PIN prompt in Chrome |
+| A real browser with the Raspberry Pi receiver | Not yet tested |
 
 ## Security notes and limits
 
