@@ -1,8 +1,36 @@
 import RelayCore
 import SwiftUI
+import UserNotifications
+
+/// Push notifications: when a sign-in is waiting and the app is closed, the receiver
+/// sends a "Sign-in waiting" notification; tapping it opens the app, which connects
+/// and receives the request. NFC works only with the app open, so the tap is needed.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static let pushTokenKey = "pushToken"
+    static let pushTokenChanged = Notification.Name("KeyRelayPushTokenChanged")
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        application.registerForRemoteNotifications()  // Apple: register on every launch
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        guard UserDefaults.standard.string(forKey: Self.pushTokenKey) != token else { return }
+        UserDefaults.standard.set(token, forKey: Self.pushTokenKey)
+        NotificationCenter.default.post(name: Self.pushTokenChanged, object: nil)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        print("[KeyRelay] Push registration failed: \(error.localizedDescription)")
+    }
+}
 
 @main
 struct KeyRelayPhoneApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = RelayModel()
     @Environment(\.scenePhase) private var scenePhase
 

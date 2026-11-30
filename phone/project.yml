@@ -34,6 +34,7 @@ targets:
       path: KeyRelayPhone/KeyRelayPhone.entitlements
       properties:
         com.apple.developer.nfc.readersession.formats: [TAG]
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.openhorizonlabs.keyrelay.phone

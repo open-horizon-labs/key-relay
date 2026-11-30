@@ -129,7 +129,7 @@ Every message has `"type"` and `"v": 1`. A receiver or phone that gets a differe
 
 | Type | Direction | Fields | Meaning |
 |---|---|---|---|
-| `hello` | both | `role` (`"phone"` or `"receiver"`), `app_version` | First message after the handshake |
+| `hello` | both | `role` (`"phone"` or `"receiver"`), `app_version`; from the phone, optionally `push_token` (hex) | First message after the handshake. See [Wake-up notifications](#wake-up-notifications). |
 | `arm` | phone → receiver | `ttl_ms` (1 000–900 000) | The operator authorises requests for this long. Sent only while the app is in the foreground. Arming while armed replaces the remaining time. |
 | `disarm` | phone → receiver | | Ends authorisation now |
 | `state` | receiver → phone | `armed` (bool), `expires_in_ms`, `pending_request_id` (or null) | Sent after `arm`, `disarm`, expiry and request completion |
@@ -153,9 +153,20 @@ disconnected ──handshake + hello──▶ connected ──arm──▶ armed
 ```
 
 - The receiver sends a `request` only in `armed`, and only one at a time.
-- A browser request that arrives while not armed waits, with keepalives, until the phone arms or 30 s pass, then gets `0x2F`.
+- A browser request that arrives while not armed waits, with keepalives, until the phone arms or 60 s pass, then gets `0x2F`. The 60 s leave time to tap a wake-up notification.
 - Expiry of `ttl_ms` during `pending` does not abort that request; it only stops new ones.
 - A lost connection cancels the pending request and disarms. A new connection must `arm` again; arming never survives a reconnect.
+
+### Wake-up notifications
+
+Optional. The phone can only reach the key over NFC while the app is in the foreground, and it disconnects when sent to the background. So that the operator need not open the app before every sign-in:
+
+- The phone includes its APNs device token as `push_token` (lowercase hex, 32–200 characters) in every `hello`. The receiver ignores a malformed token without closing the session, and keeps the last valid one across restarts in an owner-only file.
+- When a browser request arrives and no phone is armed, the receiver sends **one** notification for that request through Apple's push service, using APNs token authentication (ES256 JWT, `.p8` key). Headers: `apns-push-type: alert`, `apns-priority: 10`, `apns-expiration` 90 s ahead, and a fixed `apns-collapse-id` so that at most one banner shows.
+- The notification is generic ("Sign-in waiting"). It carries no RP ID, user name or request data, because it passes through Apple.
+- Tapping it opens the app, which connects, arms and receives the waiting request as usual. The app clears delivered notifications when it opens.
+- The phone sends a new `hello` (by reconnecting while idle) when iOS issues a new token.
+- A receiver without push settings behaves as before; a phone that sends no token is never woken.
 
 ## Phone obligations
 

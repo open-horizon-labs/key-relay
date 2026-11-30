@@ -15,7 +15,8 @@ use crate::ctaphid::{self, cmd, err, Assembly, Packet, Report};
 pub const PROTOCOL_VERSION: u64 = 1;
 const KEEPALIVE_EVERY: Duration = Duration::from_millis(80);
 const CONTINUATION_TIMEOUT: Duration = Duration::from_secs(3); // D7
-const ARM_WAIT: Duration = Duration::from_secs(30);
+// Long enough to tap a push notification and let the app reconnect and arm.
+const ARM_WAIT: Duration = Duration::from_secs(60);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(120);
 const NEXT_ASSERTION_TTL: Duration = Duration::from_secs(30);
 const PING_AFTER: Duration = Duration::from_secs(5);
@@ -46,6 +47,10 @@ pub enum Output {
     ClosePhone,
     /// Operational log line: types, IDs, status codes and timings only.
     Log(String),
+    /// A browser request is waiting and no phone is armed: send a wake-up push.
+    WakePhone,
+    /// The phone sent a (validated) push token in its hello.
+    PushToken(String),
 }
 
 struct Pending {
@@ -55,6 +60,7 @@ struct Pending {
     received: Instant,
     sent: Option<(u64, Instant)>,
     last_keepalive: Instant,
+    woken: bool,
 }
 
 struct PhoneState {
@@ -275,6 +281,7 @@ impl Core {
                     received: now,
                     sent: None,
                     last_keepalive: now,
+                    woken: false,
                 });
                 self.hid(cid, cmd::KEEPALIVE, &[ctaphid::KEEPALIVE_UPNEEDED]);
                 self.forward_if_armed(now);
@@ -339,6 +346,10 @@ impl Core {
 
     fn forward_if_armed(&mut self, now: Instant) {
         if !self.armed(now) {
+            if let Some(pending) = self.pending.as_mut().filter(|p| p.sent.is_none() && !p.woken) {
+                pending.woken = true;
+                self.out.push(Output::WakePhone);
+            }
             return;
         }
         let Some(pending) = self.pending.as_mut().filter(|p| p.sent.is_none()) else { return };
@@ -408,6 +419,13 @@ impl Core {
                 } else {
                     if let Some(p) = self.phone.as_mut() {
                         p.hello = true;
+                    }
+                    match message.get("push_token").and_then(Json::as_str) {
+                        Some(token) if crate::push::valid_token(token) => {
+                            self.out.push(Output::PushToken(token.to_ascii_lowercase()))
+                        }
+                        Some(_) => self.log("ignored a malformed push_token"),
+                        None => {}
                     }
                     self.phone_send(
                         json!({"type": "hello", "role": "receiver", "app_version": concat!("keyrelay-receiver ", env!("CARGO_PKG_VERSION"))}),
@@ -488,7 +506,7 @@ impl Core {
         if let Some(pending) = &self.pending {
             match pending.sent {
                 None if now - pending.received > ARM_WAIT => {
-                    self.log("no armed phone within 30 s");
+                    self.log(format!("no armed phone within {} s", ARM_WAIT.as_secs()));
                     self.finish_pending(ctap::USER_ACTION_TIMEOUT, &[], now);
                 }
                 Some((id, sent_at)) if now - sent_at > REQUEST_DEADLINE => {

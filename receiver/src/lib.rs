@@ -4,6 +4,7 @@
 pub mod core;
 pub mod ctaphid;
 pub mod keyinfo;
+pub mod push;
 
 #[cfg(test)]
 mod core_tests;

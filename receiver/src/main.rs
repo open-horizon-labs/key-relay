@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use keyrelay_receiver::core::{Core, Output};
 use keyrelay_receiver::ctaphid::{Report, REPORT_SIZE};
 use keyrelay_receiver::keyinfo::KeyInfo;
+use keyrelay_receiver::push::{self, ApnsConfig, Pusher};
 use serde::Deserialize;
 use serde_json::Value as Json;
 
@@ -35,6 +36,9 @@ struct Config {
     hid_device: String,
     /// The paired key's getInfo fields. Without them the receiver does not start.
     key_info: KeyInfo,
+    /// Optional: wake the phone with a push notification when a sign-in is waiting.
+    #[serde(default)]
+    apns: Option<ApnsConfig>,
 }
 
 enum Event {
@@ -87,6 +91,22 @@ fn main() {
         spawn_hid_reader(Box::new(hid), tx.clone());
     }
     spawn_listener(listener, tx);
+
+    let pusher = config.apns.as_ref().map(|apns| {
+        Pusher::start(apns, log).unwrap_or_else(|e| {
+            eprintln!("invalid apns settings: {e}");
+            std::process::exit(2);
+        })
+    });
+    let mut push_token = config
+        .apns
+        .as_ref()
+        .and_then(|apns| std::fs::read_to_string(&apns.token_file).ok())
+        .map(|t| t.trim().to_owned())
+        .filter(|t| push::valid_token(t));
+    if pusher.is_some() {
+        log(if push_token.is_some() { "push: ready" } else { "push: waiting for the phone's token" });
+    }
 
     let mut core = Core::new(get_info);
     let mut phone: Option<(u64, TcpStream)> = None;
@@ -164,9 +184,37 @@ fn main() {
                     }
                 }
                 Output::Log(line) => log(&line),
+                Output::WakePhone => match (&pusher, &push_token) {
+                    (Some(pusher), Some(token)) => {
+                        log("no armed phone: sending a wake-up push");
+                        pusher.wake(token);
+                    }
+                    (Some(_), None) => log("no armed phone, and no push token yet"),
+                    (None, _) => {}
+                },
+                Output::PushToken(token) => {
+                    if let Some(apns) = config.apns.as_ref().filter(|_| push_token.as_ref() != Some(&token)) {
+                        match save_token(&apns.token_file, &token) {
+                            Ok(()) => log("push: stored the phone's token"),
+                            Err(e) => log(&format!("push: cannot store the token: {e}")),
+                        }
+                        push_token = Some(token);
+                    }
+                }
             }
         }
     }
+}
+
+/// Written owner-only, replaced atomically.
+fn save_token(path: &str, token: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = format!("{path}.tmp");
+    let _ = std::fs::remove_file(&tmp); // mode applies only on create
+    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    file.write_all(token.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)
 }
 
 type HidOut = Arc<Mutex<Option<Box<dyn Write + Send>>>>;

@@ -257,7 +257,7 @@ fn request_waits_for_arming_then_times_out() {
     let cid = b.open_channel();
     b.ctap(cid, 0x01, &mc_params());
     let mut statuses = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..70 {
         statuses.extend(cbor_status(&reassemble(&b.advance(1_000))));
     }
     assert_eq!(statuses, [(0x2F, vec![])]);
@@ -464,3 +464,63 @@ fn logs_never_contain_request_bytes() {
 
 #[allow(dead_code)]
 fn _assert_report_type(_: Report) {}
+
+// ---- push wake-up
+
+fn wakes(outputs: &[Output]) -> usize {
+    outputs.iter().filter(|o| **o == Output::WakePhone).count()
+}
+
+#[test]
+fn unarmed_request_wakes_the_phone_once() {
+    let mut b = Bench::new();
+    let cid = b.open_channel();
+    assert_eq!(wakes(&b.ctap(cid, 0x02, &mc_params())), 1, "no phone at all: wake");
+    let mut later = Vec::new();
+    for _ in 0..10 {
+        later.extend(b.advance(1_000));
+    }
+    later.extend(b.connect_phone(false));
+    assert_eq!(wakes(&later), 0, "one wake per request");
+    let outputs = b.phone(json!({"type": "arm", "ttl_ms": 60_000, "v": 1}));
+    assert_eq!(of_type(&phone_messages(&outputs), "request").len(), 1, "forwarded after the app arms");
+    assert_eq!(wakes(&outputs), 0);
+}
+
+#[test]
+fn armed_phone_is_not_woken() {
+    let mut b = Bench::new();
+    let cid = b.open_channel();
+    b.connect_phone(true);
+    assert_eq!(wakes(&b.ctap(cid, 0x01, &mc_params())), 0);
+}
+
+#[test]
+fn request_waits_a_minute_for_a_woken_phone() {
+    let mut b = Bench::new();
+    let cid = b.open_channel();
+    b.ctap(cid, 0x02, &mc_params());
+    let mut statuses = Vec::new();
+    for _ in 0..55 {
+        statuses.extend(cbor_status(&reassemble(&b.advance(1_000))));
+    }
+    assert!(statuses.is_empty(), "still waiting after 55 s");
+    let outputs = b.connect_phone(true);
+    assert_eq!(of_type(&phone_messages(&outputs), "request").len(), 1, "late phone still gets it");
+}
+
+#[test]
+fn hello_push_token_is_validated_and_lowercased() {
+    let mut b = Bench::new();
+    b.core.phone_connected(b.now);
+    let token = "AB".repeat(32);
+    let outputs = b.phone(json!({"type": "hello", "role": "phone", "app_version": "t", "push_token": token, "v": 1}));
+    assert!(outputs.contains(&Output::PushToken("ab".repeat(32))));
+
+    let mut b = Bench::new();
+    b.core.phone_connected(b.now);
+    let outputs = b.phone(json!({"type": "hello", "role": "phone", "app_version": "t", "push_token": "../../etc", "v": 1}));
+    assert!(!outputs.iter().any(|o| matches!(o, Output::PushToken(_))));
+    assert!(!outputs.contains(&Output::ClosePhone), "a bad token is ignored, not fatal");
+    assert_eq!(of_type(&phone_messages(&outputs), "hello").len(), 1);
+}

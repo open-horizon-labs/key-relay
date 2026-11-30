@@ -14,6 +14,7 @@ Browser ──CTAPHID over USB──▶ Receiver (Raspberry Pi) ──framed JSO
 
 - The receiver tells the browser it is a key with **built-in user verification**, so the browser never asks for a PIN.
 - The phone shows the site asking, takes the PIN, gets a PIN token from the key and sends the browser's request to the key with that token.
+- **A notification when a sign-in is waiting.** If the app is closed, the receiver sends a generic "Sign-in waiting" push through Apple; tapping it opens the app with the request ready. Optional.
 - **One hold per sign-in.** Browsers often send a silent "is this credential here?" check before signing in. The phone answers it and the real sign-in in the same NFC session.
 - The browser's `clientDataHash` is passed through unchanged, and the key signs it. The site therefore verifies an ordinary assertion.
 
@@ -76,6 +77,25 @@ The receiver also runs on a Comet Pro (GL-RM10, firmware 1.10.1), which already 
 
 `add-fido-function.sh remove` restores the original touchscreen function.
 
+### Wake-up notifications (optional)
+
+1. In the Apple Developer account, under Certificates, Identifiers & Profiles → Keys, create a key with **Apple Push Notifications service (APNs)** enabled. Download the `.p8` file (it can be downloaded only once) and note its Key ID.
+2. Copy the `.p8` to the receiver (for example `/root/keyrelay/apns.p8`, mode 600) and add to `receiver.json`:
+
+```json
+"apns": {
+  "key_file": "/root/keyrelay/apns.p8",
+  "key_id": "<Key ID>",
+  "team_id": "<Team ID>",
+  "topic": "<the app's bundle ID>",
+  "sandbox": true,
+  "token_file": "/root/keyrelay/push-token"
+}
+```
+
+   `sandbox` is `true` for apps installed from Xcode and `false` for TestFlight or App Store builds.
+3. Restart the receiver, open the app once and allow notifications. The receiver log shows `push: stored the phone's token`.
+
 Test relying party and bench tests:
 
 ```bash
@@ -99,9 +119,10 @@ The bench chain test runs a python-fido2 client against the real receiver (in it
 | iPhone app ↔ YubiKey over NFC, rewritten requests | Registration and sign-in pass every check at the test RP |
 | python-fido2 client ↔ receiver ↔ iPhone app ↔ key | Registration and sign-in pass; sign-in takes one PIN and one hold |
 | Failure paths | Wrong PIN and retry, deny, and browser cancel all behave as the contract specifies |
-| Automated | RelayCore 24 Swift tests; receiver 32 Rust tests; bench and RP 41 Python tests |
+| Automated | RelayCore 24 Swift tests; receiver 40 Rust tests; bench and RP 41 Python tests |
 | Chrome on macOS over real USB, receiver on a GL.iNet Comet Pro | Sign-in passes every check; one request, no PIN prompt in Chrome |
 | A real browser with the Raspberry Pi receiver | Not yet tested |
+| Wake-up notifications, receiver on a GL.iNet Comet Pro, app closed | Push delivered (sent in under 0.5 s); tapping it opened the app with the request ready; the sign-in passed every check at the test RP |
 
 ## Security notes and limits
 

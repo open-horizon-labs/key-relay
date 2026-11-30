@@ -3,6 +3,7 @@ import Network
 import Observation
 import RelayCore
 import UIKit
+import UserNotifications
 
 /// Phone side of interface B (docs/relay-contract.md), as one state machine the UI
 /// shows directly: the app is ready while it is open, and each sign-in is
@@ -57,6 +58,8 @@ final class RelayModel {
     private var nextConnectAt = Date()
     private var foreground = true
     private var phaseReset: Task<Void, Never>?
+    /// The push token this connection's hello carried; a new one needs a new hello.
+    private var tokenInHello: String?
 
     /// The request currently running against the key. `abandoned` is set when the
     /// browser cancels or the connection drops meanwhile: the result is then discarded.
@@ -72,12 +75,17 @@ final class RelayModel {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        NotificationCenter.default.addObserver(forName: AppDelegate.pushTokenChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.pushTokenChanged() }
+        }
     }
 
     // MARK: Lifecycle
 
     func appBecameActive() {
         foreground = true
+        // The app is open now: a "Sign-in waiting" banner has done its job.
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         if !address.isEmpty, connection == nil { connect() }
     }
 
@@ -92,6 +100,16 @@ final class RelayModel {
         disconnect(note: nil)
         reconnectFailures = 0
         if address.isEmpty { phase = .setup } else { connect() }
+    }
+
+    /// iOS issued a new push token. The receiver learns it from a hello, so reconnect,
+    /// but only while idle: never in the middle of a sign-in.
+    private func pushTokenChanged() {
+        let token = UserDefaults.standard.string(forKey: AppDelegate.pushTokenKey)
+        note("Notifications ready")
+        guard connection != nil, token != tokenInHello, pending == nil, !working, liveSession == nil else { return }
+        disconnect(note: nil)
+        nextConnectAt = Date()
     }
 
     // MARK: Connection
@@ -140,7 +158,10 @@ final class RelayModel {
         case .ready:
             reconnectFailures = 0
             lastReceived = Date()
-            send(["type": "hello", "role": "phone", "app_version": "KeyRelayPhone 0.2"])
+            var hello: [String: Any] = ["type": "hello", "role": "phone", "app_version": "KeyRelayPhone 0.3"]
+            tokenInHello = UserDefaults.standard.string(forKey: AppDelegate.pushTokenKey)
+            if let tokenInHello { hello["push_token"] = tokenInHello }
+            send(hello)
         case .failed(let error):
             disconnect(note: "Connection failed: \(error.localizedDescription)")
         case .waiting(let error):
