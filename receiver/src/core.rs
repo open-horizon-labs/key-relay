@@ -198,6 +198,7 @@ impl Core {
             let new = self.next_cid;
             self.next_cid = self.next_cid.wrapping_add(1).max(1);
             self.channels.insert(new);
+            self.log(format!("host opened channel {new:#x}"));
             (cid, new)
         } else if self.channels.contains(&cid) {
             // Re-synchronise this channel: abort its transaction without answering it.
@@ -223,7 +224,11 @@ impl Core {
         match command {
             cmd::PING => self.hid(cid, cmd::PING, &data),
             cmd::CBOR => self.on_cbor(cid, &data, now),
-            _ => self.hid_error(cid, err::INVALID_CMD), // MSG (no U2F), WINK, LOCK, unknown
+            _ => {
+                // MSG (no U2F), WINK, LOCK, unknown
+                self.log(format!("refused CTAPHID command {command:#04x} on channel {cid:#x}"));
+                self.hid_error(cid, err::INVALID_CMD)
+            }
         }
     }
 
@@ -237,6 +242,7 @@ impl Core {
         match command {
             ctap::GET_INFO => {
                 let info = self.get_info.clone();
+                self.log(format!("getInfo on channel {cid:#x}"));
                 self.cbor_reply(cid, ctap::OK, &info);
             }
             ctap::CLIENT_PIN => {
@@ -286,7 +292,10 @@ impl Core {
                 self.hid(cid, cmd::KEEPALIVE, &[ctaphid::KEEPALIVE_UPNEEDED]);
                 self.forward_if_armed(now);
             }
-            _ => self.cbor_reply(cid, ctap::INVALID_COMMAND, &[]),
+            _ => {
+                self.log(format!("refused CTAP command {command:#04x} on channel {cid:#x}"));
+                self.cbor_reply(cid, ctap::INVALID_COMMAND, &[]);
+            }
         }
     }
 
