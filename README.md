@@ -134,4 +134,7 @@ The bench chain test runs a python-fido2 client against the real receiver (in it
 
 ## License
 
-[MIT](LICENSE)
+[Apache License 2.0 with the Commons Clause](LICENSE): use it, change it and share it freely, but you may not sell
+it or a product or service whose value comes substantially from it. Because of that condition this is
+source-available, not open source in the OSI sense. Versions published before this change were under the MIT
+license.
